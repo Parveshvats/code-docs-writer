@@ -1,10 +1,8 @@
 import re
 
 SUSPICIOUS_PATTERNS = [
-    r"(?i)ignore\s+(all\s+)?previous\s+instructions",
-    r"(?i)system\s*prompt",
-    r"(?i)reveal\s+(the\s+)?(api[_-]?key|token|password|secret)",
-    r"(?i)\b(exec|eval)\s*\(",
+    r"(?i)\bignore\s+(all\s+)?previous\s+instructions\b",
+    r"(?i)\breveal\s+(the\s+)?(api[_-]?key|token|password|secret)\b",
 ]
 
 SENSITIVE_NAMES = {

@@ -11,8 +11,9 @@ A modular LangGraph application that analyzes Python source files, generates doc
 - AST source-integrity and secret guardrails
 - Maximum two automatic rewrites per file
 - LangGraph human interrupts for approve, reject, or revision
+- Unlimited human-requested revisions with visible feedback history
 - Separate approved output directories
-- Per-file conversion pages with history saved in the current browser
+- One conversation per upload batch, with per-file results and browser history
 
 ## Setup
 
@@ -47,7 +48,7 @@ LLM_PROVIDER=ollama
 streamlit run app/ui/streamlit_app.py
 ```
 
-Upload one or more Python files, choose a provider/model, start processing, review each file on its own page, and approve, reject, or request revision. Select a file in the sidebar to return to its conversion. History is saved in that browser's local storage; approved output files remain on the server.
+Upload one or more Python files, choose a provider/model, and start processing. Each upload batch appears as one conversation in the sidebar, with results and approval controls for each file shown together. Select a batch in the sidebar to return to it. History is saved in that browser's local storage; approved output files remain on the server.
 
 When a run starts, an ASCII execution diagram is printed in the Streamlit server terminal. The UI also includes an expandable SVG workflow diagram and a download action.
 

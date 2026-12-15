@@ -25,5 +25,9 @@ def route_after_human_approval(state: dict) -> str:
     if status == "approve":
         return "save_docs"
     if status == "revise":
-        return "rewrite_docs" if state.get("rewrite_count", 0) < MAX_REWRITE_ATTEMPTS else "end"
+        return "human_revision_docs"
     return "end"
+
+
+def route_after_human_revision(state: dict) -> str:
+    return "human_approval" if state.get("revision_error") else "output_guardrail"

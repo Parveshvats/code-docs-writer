@@ -13,6 +13,10 @@ def test_history_round_trip_restores_separate_pages_and_approval_marker():
             "config": {"configurable": {"thread_id": first_id}},
             "state": {
                 "documented_source": "def first():\n    \"\"\"First function.\"\"\"\n",
+                "human_feedback_history": [
+                    {"feedback": "Add usage details", "status": "completed"},
+                    {"feedback": "Clarify the return value", "status": "failed"},
+                ],
                 "file_analysis": {
                     "filename": "first.py",
                     "functions": [{"name": "first", "source": "not persisted"}],
@@ -39,11 +43,56 @@ def test_history_round_trip_restores_separate_pages_and_approval_marker():
 
     assert storage_bytes > 0
     assert set(restored) == {first_id, second_id}
-    assert restored[first_id]["state"]["__interrupt__"] is True
-    assert restored[first_id]["config"]["configurable"]["thread_id"] == first_id
-    assert restored[first_id]["state"]["file_analysis"]["functions"] == [{"name": "first"}]
-    assert restored[second_id]["state"]["processing_status"] == "saved"
-    assert restored[second_id]["action_message"] == "Saved"
+    first_file = restored[first_id]["files"][0]
+    second_file = restored[second_id]["files"][0]
+    assert first_file["state"]["__interrupt__"] is True
+    assert first_file["state"]["human_feedback_history"] == [
+        {"feedback": "Add usage details", "status": "completed"},
+        {"feedback": "Clarify the return value", "status": "failed"},
+    ]
+    assert first_file["config"]["configurable"]["thread_id"] == first_id
+    assert first_file["state"]["file_analysis"]["functions"] == [{"name": "first"}]
+    assert second_file["state"]["processing_status"] == "saved"
+    assert second_file["action_message"] == "Saved"
+
+
+def test_batch_history_restores_as_one_conversation_with_multiple_files():
+    conversation_id = uuid.uuid4().hex
+    first_file_id = uuid.uuid4().hex
+    second_file_id = uuid.uuid4().hex
+    conversations = {
+        conversation_id: {
+            "filename": "first.py + 1 more",
+            "created_at": "2026-01-03T00:00:00+00:00",
+            "files": [
+                {
+                    "id": first_file_id,
+                    "filename": "first.py",
+                    "state": {"processing_status": "reviewed"},
+                    "config": {"configurable": {"thread_id": first_file_id}},
+                },
+                {
+                    "id": second_file_id,
+                    "filename": "second.py",
+                    "state": {"processing_status": "saved"},
+                    "config": {"configurable": {"thread_id": second_file_id}},
+                },
+            ],
+        }
+    }
+
+    encoded, _ = encode_history(conversations)
+    restored = decode_history(encoded)
+
+    assert list(restored) == [conversation_id]
+    assert [file["filename"] for file in restored[conversation_id]["files"]] == [
+        "first.py",
+        "second.py",
+    ]
+    assert [
+        file["config"]["configurable"]["thread_id"]
+        for file in restored[conversation_id]["files"]
+    ] == [first_file_id, second_file_id]
 
 
 def test_history_rejects_malformed_browser_data():
@@ -69,8 +118,9 @@ def test_history_marks_in_progress_runs_interrupted_after_reload():
 
     restored = decode_history(encoded)
 
-    assert restored[thread_id]["state"]["processing_status"] == "interrupted"
-    assert "interrupted" in restored[thread_id]["action_error"]
+    file = restored[thread_id]["files"][0]
+    assert file["state"]["processing_status"] == "interrupted"
+    assert "interrupted" in file["action_error"]
 
 
 def test_history_rejects_non_string_processing_status():
@@ -87,6 +137,6 @@ def test_history_rejects_non_string_processing_status():
     try:
         decode_history(encoded)
     except ValueError as exc:
-        assert "invalid conversion" in str(exc)
+        assert "invalid file" in str(exc)
     else:
         raise AssertionError("Invalid processing status should fail explicitly.")

@@ -4,7 +4,7 @@ from html import escape
 
 def render_workflow_svg() -> str:
     """Render the workflow as a self-contained SVG diagram."""
-    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 700"
+    return """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 760"
     role="img" aria-label="Code documentation workflow diagram" width="100%">
     <defs>
       <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4"
@@ -26,7 +26,7 @@ def render_workflow_svg() -> str:
         .caption { font-size: 10px; fill: #8492a8; }
       </style>
     </defs>
-    <rect width="900" height="700" rx="14" fill="#fbfcff"/>
+    <rect width="1000" height="760" rx="14" fill="#fbfcff"/>
 
     <path class="edge" d="M475 62 V84"/>
     <path class="edge" d="M475 132 V164"/>
@@ -37,17 +37,21 @@ def render_workflow_svg() -> str:
     <path class="edge" d="M475 547 V609"/>
     <path class="edge conditional" d="M580 428 H664"/>
     <path class="edge conditional" d="M767 404 V300 H610 V348 H580"/>
-    <path class="edge conditional" d="M580 523 H625 V439 H664"/>
+    <path class="edge conditional" d="M580 523 H664"/>
+    <path class="edge conditional" d="M767 547 V575 H610 V523 H580"/>
+    <path class="edge conditional" d="M871 523 H940 V348 H580"/>
     <path class="edge conditional" d="M370 108 H298 V628 H235"/>
     <path class="edge conditional" d="M370 348 H282 V638 H235"/>
     <path class="edge conditional" d="M370 523 H266 V648 H235"/>
     <path class="edge" d="M370 633 H235"/>
 
     <text class="route" x="486" y="151">safe</text>
-    <text class="route" x="610" y="418">review failed</text>
-    <text class="route" x="665" y="291">retry through guardrail</text>
-    <text class="route" x="632" y="482">request revision</text>
-    <text class="route" x="486" y="477">pass / limit reached</text>
+    <text class="route" x="610" y="418">automatic retry</text>
+    <text class="route" x="665" y="291">revalidate</text>
+    <text class="route" x="600" y="513">human feedback</text>
+    <text class="route" x="802" y="570">revision failed</text>
+    <text class="route" x="888" y="340">revision complete</text>
+    <text class="route" x="486" y="477">pass / auto limit reached</text>
     <text class="route" x="245" y="101">unsafe</text>
     <text class="route" x="247" y="337">integrity failed</text>
     <text class="route" x="269" y="513">reject</text>
@@ -66,14 +70,16 @@ def render_workflow_svg() -> str:
     <rect class="node" x="370" y="404" width="210" height="48" rx="11"/>
     <text class="label" x="475" y="433" text-anchor="middle">Review documentation</text>
     <rect class="node rewrite" x="664" y="404" width="207" height="48" rx="11"/>
-    <text class="label" x="767" y="433" text-anchor="middle">Rewrite documentation</text>
+    <text class="label" x="767" y="433" text-anchor="middle">Automatic rewrite</text>
     <rect class="node" x="370" y="499" width="210" height="48" rx="11"/>
     <text class="label" x="475" y="528" text-anchor="middle">Human approval</text>
+    <rect class="node rewrite" x="664" y="499" width="207" height="48" rx="11"/>
+    <text class="label" x="767" y="528" text-anchor="middle">Apply human feedback</text>
     <rect class="node save" x="370" y="609" width="210" height="48" rx="11"/>
     <text class="label" x="475" y="638" text-anchor="middle">Save approved files</text>
     <rect class="node stop" x="65" y="609" width="170" height="48" rx="11"/>
     <text class="label" x="150" y="638" text-anchor="middle">END</text>
-    <text class="caption" x="370" y="687">Conditional routes are dashed; documentation rewrites return through validation.</text>
+    <text class="caption" x="370" y="730">Automatic retries are capped; human feedback revisions are unlimited and return through validation.</text>
     </svg>"""
 
 

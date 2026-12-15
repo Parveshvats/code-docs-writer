@@ -148,6 +148,45 @@ def rewrite_docs(state: dict) -> dict:
     }
 
 
+def human_revision_docs(state: dict) -> dict:
+    human_feedback = state.get("human_feedback", "").strip()
+    feedback = "\n".join(
+        state.get("review_feedback", []) + ([human_feedback] if human_feedback else [])
+    )
+    history = [*state.get("human_feedback_history", [])]
+    entry = {"feedback": human_feedback, "status": "pending"}
+    try:
+        documented, readme, graph = revise_documentation(
+            state["documented_source"],
+            state["file_analysis"],
+            feedback,
+            state.get("provider", "groq"),
+            state.get("model_name"),
+        )
+    except DocumentationGenerationError as exc:
+        entry.update({"status": "failed", "error": str(exc)})
+        return {
+            "human_feedback_history": [*history, entry],
+            "revision_error": str(exc),
+            "processing_status": "revision_failed",
+            "execution_logs": [
+                *state.get("execution_logs", []),
+                f"HUMAN REVISION FAILED: {exc}",
+            ],
+        }
+
+    entry["status"] = "completed"
+    return {
+        "documented_source": documented,
+        "readme_content": readme,
+        "function_call_graph": graph,
+        "human_feedback_history": [*history, entry],
+        "revision_error": "",
+        "processing_status": "rewritten",
+        "execution_logs": [*state.get("execution_logs", []), "HUMAN REVISION COMPLETED"],
+    }
+
+
 def human_approval(state: dict) -> dict:
     decision = interrupt({
         "action": "choose",

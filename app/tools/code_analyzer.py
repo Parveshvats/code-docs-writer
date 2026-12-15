@@ -38,7 +38,11 @@ def analyze_python_source(source: str, filename: str = "<uploaded>") -> dict[str
             args = [arg.arg for arg in node.args.args]
             pos_defaults = [ast.unparse(value) for value in node.args.defaults]
             returns = [ast.unparse(item) for item in ast.walk(node) if isinstance(item, ast.Return) and item.value]
-            raises = [ast.unparse(item.type) for item in ast.walk(node) if isinstance(item, ast.Raise) and item.type]
+            raises = [
+                ast.unparse(item.exc.func if isinstance(item.exc, ast.Call) else item.exc)
+                for item in ast.walk(node)
+                if isinstance(item, ast.Raise) and item.exc
+            ]
             decorators = [_qualified_name(item) for item in node.decorator_list]
             functions.append({
                 "name": node.name,

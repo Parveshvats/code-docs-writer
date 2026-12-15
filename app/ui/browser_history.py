@@ -22,6 +22,7 @@ PERSISTED_STATE_KEYS = (
     "source_integrity_status",
     "guardrail_errors",
     "revision_history",
+    "human_feedback_history",
     "revision_error",
     "output_paths",
 )
@@ -45,7 +46,7 @@ def _minimal_analysis(analysis: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def history_record(thread_id: str, item: dict[str, Any]) -> dict[str, Any]:
+def _file_history_record(file_id: str, item: dict[str, Any]) -> dict[str, Any]:
     state = item.get("state", {})
     persisted_state = {
         key: state[key]
@@ -56,7 +57,7 @@ def history_record(thread_id: str, item: dict[str, Any]) -> dict[str, Any]:
         persisted_state["file_analysis"] = _minimal_analysis(persisted_state["file_analysis"])
 
     return {
-        "id": thread_id,
+        "id": file_id,
         "filename": item.get("filename", "Untitled"),
         "created_at": item.get("created_at", ""),
         "state": persisted_state,
@@ -66,10 +67,25 @@ def history_record(thread_id: str, item: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def history_record(conversation_id: str, item: dict[str, Any]) -> dict[str, Any]:
+    files = item.get("files")
+    if files is None:
+        files = [{"id": conversation_id, **item}]
+    return {
+        "id": conversation_id,
+        "filename": item.get("filename", "Untitled"),
+        "created_at": item.get("created_at", ""),
+        "files": [
+            _file_history_record(file_item["id"], file_item)
+            for file_item in files
+        ],
+    }
+
+
 def encode_history(items: dict[str, dict[str, Any]]) -> tuple[str, int]:
     records = [
-        history_record(thread_id, item)
-        for thread_id, item in items.items()
+        history_record(conversation_id, item)
+        for conversation_id, item in items.items()
     ]
     document = json.dumps(
         {"version": 1, "items": records},
@@ -126,38 +142,76 @@ def decode_history(value: Any) -> dict[str, dict[str, Any]]:
     for record in items:
         if not isinstance(record, dict):
             raise ValueError("Saved browser history contains an invalid conversion.")
-        thread_id = record.get("id")
+        conversation_id = record.get("id")
         filename = record.get("filename")
-        state = record.get("state")
         created_at = record.get("created_at", "")
         if (
-            not isinstance(thread_id, str)
-            or len(thread_id) != 32
-            or uuid.UUID(thread_id).hex != thread_id
+            not isinstance(conversation_id, str)
+            or len(conversation_id) != 32
+            or uuid.UUID(conversation_id).hex != conversation_id
             or not isinstance(filename, str)
-            or not isinstance(state, dict)
             or not isinstance(created_at, str)
-            or (
-                "processing_status" in state
-                and not isinstance(state["processing_status"], str)
-            )
         ):
             raise ValueError("Saved browser history contains an invalid conversion.")
-        processing_status = state.get("processing_status")
-        if isinstance(processing_status, str) and processing_status in {"queued", "processing"}:
-            state["processing_status"] = "interrupted"
-            action_error = "Processing was interrupted before completion. Start a new conversion to retry."
-        else:
-            action_error = record.get("action_error", "")
-        state.pop("__interrupt__", None)
-        if record.get("awaiting_approval"):
-            state["__interrupt__"] = True
-        restored[thread_id] = {
+        file_records = record.get("files")
+        if file_records is None:
+            file_records = [{
+                "id": conversation_id,
+                "filename": filename,
+                "created_at": created_at,
+                "state": record.get("state"),
+                "awaiting_approval": record.get("awaiting_approval"),
+                "action_message": record.get("action_message", ""),
+                "action_error": record.get("action_error", ""),
+            }]
+        if not isinstance(file_records, list) or not file_records:
+            raise ValueError("Saved browser history contains an invalid file list.")
+
+        restored_files = []
+        for file_record in file_records:
+            if not isinstance(file_record, dict):
+                raise ValueError("Saved browser history contains an invalid file.")
+            file_id = file_record.get("id")
+            file_name = file_record.get("filename")
+            file_created_at = file_record.get("created_at", "")
+            state = file_record.get("state")
+            if (
+                not isinstance(file_id, str)
+                or len(file_id) != 32
+                or uuid.UUID(file_id).hex != file_id
+                or not isinstance(file_name, str)
+                or not isinstance(file_created_at, str)
+                or not isinstance(state, dict)
+                or (
+                    "processing_status" in state
+                    and not isinstance(state["processing_status"], str)
+                )
+            ):
+                raise ValueError("Saved browser history contains an invalid file.")
+            processing_status = state.get("processing_status")
+            if processing_status in {"queued", "processing"}:
+                state["processing_status"] = "interrupted"
+                action_error = (
+                    "Processing was interrupted before completion. Start a new conversion to retry."
+                )
+            else:
+                action_error = file_record.get("action_error", "")
+            state.pop("__interrupt__", None)
+            if file_record.get("awaiting_approval"):
+                state["__interrupt__"] = True
+            restored_files.append({
+                "id": file_id,
+                "filename": file_name,
+                "created_at": file_created_at,
+                "state": state,
+                "config": {"configurable": {"thread_id": file_id}},
+                "action_message": file_record.get("action_message", ""),
+                "action_error": action_error,
+            })
+
+        restored[conversation_id] = {
             "filename": filename,
             "created_at": created_at,
-            "state": state,
-            "config": {"configurable": {"thread_id": thread_id}},
-            "action_message": record.get("action_message", ""),
-            "action_error": action_error,
+            "files": restored_files,
         }
     return restored

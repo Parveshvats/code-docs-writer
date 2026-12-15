@@ -5,7 +5,7 @@ from app.agents.documentation_agent import generate_documentation_deterministic
 from app.agents.documentation_agent import DocumentationGenerationError
 from app.config.settings import MAX_REWRITE_ATTEMPTS
 from app.graph import nodes as workflow_nodes
-from app.graph.edges import route_after_human_approval
+from app.graph.edges import route_after_human_approval, route_after_review
 from app.graph.visualization import render_call_graph_svg, render_workflow_svg
 from app.tools.code_analyzer import analyze_python_source
 from app.graph.workflow import build_workflow, print_execution_graph
@@ -95,6 +95,8 @@ def test_workflow_svg_is_an_image_with_the_workflow_nodes():
     assert "<path" in svg
     assert "Output guardrail" in svg
     assert "Human approval" in svg
+    assert "Apply human feedback" in svg
+    assert "Automatic rewrite" in svg
 
 
 def test_call_graph_svg_uses_static_function_relationships():
@@ -109,7 +111,7 @@ def test_call_graph_svg_uses_static_function_relationships():
     assert "marker-end" in svg
 
 
-def test_human_revision_returns_for_approval_and_approve_saves(monkeypatch):
+def test_human_revisions_are_unlimited_after_automatic_retry_limit(monkeypatch):
     def generate(source, analysis, provider, model_name):
         return generate_documentation_deterministic(source, analysis)
 
@@ -129,9 +131,10 @@ def test_human_revision_returns_for_approval_and_approve_saves(monkeypatch):
     initial = compiled.invoke({
         "uploaded_files": ["sample_project/sample_one.py"],
         "current_file": "sample_project/sample_one.py",
-        "rewrite_count": 0,
+        "rewrite_count": MAX_REWRITE_ATTEMPTS,
         "execution_logs": [],
         "revision_history": [],
+        "human_feedback_history": [],
         "provider": "ollama",
         "model_name": "test",
     }, config)
@@ -142,9 +145,23 @@ def test_human_revision_returns_for_approval_and_approve_saves(monkeypatch):
         config,
     )
     assert revised.get("__interrupt__")
-    assert revised["rewrite_count"] == 1
+    assert revised["rewrite_count"] == MAX_REWRITE_ATTEMPTS
     assert "Add usage details" in revised["readme_content"]
-    assert revised["revision_history"][0]["status"] == "completed"
+    assert revised["human_feedback_history"][0] == {
+        "feedback": "Add usage details",
+        "status": "completed",
+    }
+
+    revised_again = compiled.invoke(
+        Command(resume={"action": "revise", "feedback": "Include a second example"}),
+        config,
+    )
+    assert revised_again.get("__interrupt__")
+    assert revised_again["rewrite_count"] == MAX_REWRITE_ATTEMPTS
+    assert [entry["feedback"] for entry in revised_again["human_feedback_history"]] == [
+        "Add usage details",
+        "Include a second example",
+    ]
 
     saved = compiled.invoke(Command(resume={"action": "approve"}), config)
     assert saved["processing_status"] == "saved"
@@ -179,11 +196,19 @@ def test_failed_human_revision_is_reported_and_returns_to_approval(monkeypatch):
     )
     assert failed_revision.get("__interrupt__")
     assert "Ollama is unavailable" in failed_revision["revision_error"]
-    assert failed_revision["revision_history"][0]["status"] == "failed"
+    assert failed_revision["human_feedback_history"][0] == {
+        "feedback": "Add usage details",
+        "status": "failed",
+        "error": "Ollama is unavailable",
+    }
 
 
-def test_revision_routing_stops_at_shared_retry_limit():
+def test_automatic_retries_stop_at_limit_but_human_feedback_does_not():
+    assert route_after_review({
+        "review_result": {"passed": False},
+        "rewrite_count": MAX_REWRITE_ATTEMPTS,
+    }) == "human_approval"
     assert route_after_human_approval({
         "approval_status": "revise",
         "rewrite_count": MAX_REWRITE_ATTEMPTS,
-    }) == "end"
+    }) == "human_revision_docs"

@@ -65,11 +65,52 @@ def persist_browser_history(storage: LocalStorage) -> str | None:
     storage.setItem(
         HISTORY_STORAGE_KEY,
         encoded,
-        key="docuflow_history_saver",
+        key=f"docuflow_history_saver_{uuid.uuid4().hex}",
     )
     st.session_state["_last_persisted_history"] = encoded
     st.session_state.pop("_history_load_error", None)
     return None
+
+
+def normalize_conversations(statuses: dict[str, dict]) -> None:
+    for conversation_id, item in statuses.items():
+        if "files" in item:
+            continue
+        file_item = {
+            "id": conversation_id,
+            "filename": item.get("filename", "Untitled"),
+            "created_at": item.get("created_at", ""),
+            "state": item.get("state", {}),
+            "config": item.get(
+                "config",
+                {"configurable": {"thread_id": conversation_id}},
+            ),
+            "action_message": item.get("action_message", ""),
+            "action_error": item.get("action_error", ""),
+        }
+        if "_pending_state" in item:
+            file_item["_pending_state"] = item["_pending_state"]
+        item["files"] = [file_item]
+
+
+def conversation_status(item: dict) -> str:
+    files = item.get("files", [])
+    if len(files) == 1:
+        state = files[0].get("state", {})
+        if state.get("__interrupt__"):
+            return "awaiting approval"
+        return state.get("processing_status", "unknown")
+
+    processing = sum(
+        file.get("state", {}).get("processing_status") in {"queued", "processing"}
+        for file in files
+    )
+    awaiting = sum(bool(file.get("state", {}).get("__interrupt__")) for file in files)
+    if processing:
+        return f"{len(files)} files · {processing} processing"
+    if awaiting:
+        return f"{len(files)} files · {awaiting} awaiting approval"
+    return f"{len(files)} files · complete"
 
 
 def resume_workflow(compiled_workflow, item: dict, action: str, feedback: str = "") -> None:
@@ -99,6 +140,118 @@ def resume_workflow(compiled_workflow, item: dict, action: str, feedback: str = 
     else:
         item["action_message"] = "Documentation rejected; no output was saved."
     st.rerun()
+
+
+def render_file_result(compiled_workflow, item: dict) -> None:
+    thread_id = item["id"]
+    state = item["state"]
+    with st.container(border=True):
+        top_col, status_col = st.columns([4, 1])
+        with top_col:
+            st.markdown(f"**{item['filename']}**")
+            st.caption(f"Status: {state.get('processing_status', 'unknown')}")
+        with status_col:
+            st.caption(
+                f"Automatic rewrites: {state.get('rewrite_count', 0)}"
+                f"/{MAX_REWRITE_ATTEMPTS}"
+            )
+        if state.get("guardrail_errors"):
+            st.error("\n".join(state["guardrail_errors"]))
+        if state.get("processing_status") in {"blocked", "guardrail_failed", "error"}:
+            st.warning(
+                "Human approval is unavailable because this file did not pass "
+                "input validation or source-integrity checks."
+            )
+        if state.get("revision_error"):
+            st.error(state["revision_error"])
+        if item.get("action_error"):
+            st.error(item["action_error"])
+        if item.get("action_message"):
+            st.success(item["action_message"])
+
+        if state.get("documented_source"):
+            tabs = st.tabs([
+                "Documented source",
+                "README",
+                "Call graph",
+                "Review",
+                "Feedback history",
+            ])
+            with tabs[0]:
+                st.code(state["documented_source"], language="python")
+            with tabs[1]:
+                st.markdown(state.get("readme_content", ""))
+            with tabs[2]:
+                st.iframe(
+                    render_call_graph_svg(state.get("file_analysis") or {}),
+                    height=420,
+                    alt="Python function call graph",
+                )
+            with tabs[3]:
+                st.json(state.get("review_result") or {})
+                if state.get("revision_history"):
+                    st.markdown("**Automatic rewrite attempts**")
+                    for revision in state["revision_history"]:
+                        with st.expander(
+                            f"Automatic retry {revision['rewrite_count']} — "
+                            f"{revision.get('status', 'complete')}"
+                        ):
+                            st.write(revision.get("feedback", ""))
+                            if revision.get("error"):
+                                st.error(revision["error"])
+            with tabs[4]:
+                feedback_history = state.get("human_feedback_history") or []
+                if not feedback_history:
+                    st.info("No feedback prompts have been submitted for this file.")
+                for index, feedback_entry in enumerate(feedback_history, start=1):
+                    st.markdown(f"**Feedback prompt {index}**")
+                    st.write(feedback_entry.get("feedback", ""))
+                    st.caption(f"Status: {feedback_entry.get('status', 'submitted')}")
+                    if feedback_entry.get("error"):
+                        st.error(feedback_entry["error"])
+
+        if state.get("__interrupt__"):
+            st.divider()
+            st.markdown("**Human review**")
+            st.info("Documentation is ready for your approval.")
+            st.caption("Approve, reject, or request revisions as many times as needed.")
+            if state.get("rewrite_count", 0) >= MAX_REWRITE_ATTEMPTS:
+                st.warning(
+                    "The automatic rewrite limit has been reached. You can still submit "
+                    "feedback as many times as needed."
+                )
+            action_cols = st.columns([1.2, 1, 2.4])
+            if action_cols[0].button(
+                "Approve and save",
+                type="primary",
+                key=f"approve-{thread_id}",
+            ):
+                resume_workflow(compiled_workflow, item, "approve")
+            if action_cols[1].button(
+                "Reject",
+                key=f"reject-{thread_id}",
+            ):
+                resume_workflow(compiled_workflow, item, "reject")
+            feedback = st.text_area(
+                "Revision feedback",
+                key=f"feedback-{thread_id}",
+                placeholder="Describe what should change in the documentation.",
+            )
+            if st.button(
+                "Request revision",
+                key=f"revise-{thread_id}",
+                disabled=not feedback.strip(),
+            ):
+                resume_workflow(compiled_workflow, item, "revise", feedback.strip())
+
+        if state.get("output_paths"):
+            st.download_button(
+                "Download approved output ZIP",
+                make_zip(state["output_paths"]),
+                file_name=f"{Path(item['filename']).stem}_approved.zip",
+                mime="application/zip",
+                key=f"download-{thread_id}",
+            )
 
 
 def main():
@@ -269,6 +422,13 @@ def main():
         st.session_state.upload_widget_version = 0
     if "_pending_conversion_ids" not in st.session_state:
         st.session_state["_pending_conversion_ids"] = []
+    normalize_conversations(st.session_state.status)
+    st.session_state["_pending_conversion_ids"] = [
+        {"conversation_id": thread_id, "file_id": thread_id}
+        if isinstance(thread_id, str)
+        else thread_id
+        for thread_id in st.session_state["_pending_conversion_ids"]
+    ]
     conversions_running = bool(st.session_state["_pending_conversion_ids"])
     if not st.session_state.get("_browser_history_loaded"):
         stored_history = storage.getItem(HISTORY_STORAGE_KEY)
@@ -306,6 +466,21 @@ def main():
 
         st.markdown('<div class="side-label">WORKSPACE</div>', unsafe_allow_html=True)
         st.button("▤  Documentation", use_container_width=True)
+        with st.expander("Model settings"):
+            env_provider = os.getenv("LLM_PROVIDER", "groq").lower()
+            provider = st.selectbox(
+                "LLM provider",
+                ["groq", "ollama"],
+                index=0 if env_provider == "groq" else 1,
+                key="conversion_provider",
+            )
+            model_name = st.text_input(
+                "Model",
+                os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
+                if provider == "groq"
+                else os.getenv("OLLAMA_MODEL", "qwen2.5-coder:7b"),
+                key=f"conversion_model_{provider}",
+            )
         st.markdown(
             '<div class="side-label history-heading"><span>CONVERSION HISTORY</span>'
             f'<span class="history-count">{len(st.session_state.status)}</span></div>',
@@ -346,9 +521,8 @@ def main():
                         st.session_state["active_conversion_id"] = None
                     st.session_state["_history_storage_error"] = persist_browser_history(storage)
                     st.rerun()
-                state = entry.get("state", {})
                 st.caption(
-                    f"{state.get('processing_status', 'unknown')} · "
+                    f"{conversation_status(entry)} · "
                     f"{entry.get('created_at', '')[:10]}"
                 )
         else:
@@ -389,21 +563,6 @@ def main():
                 '<div class="section-hint">Choose source files to document.</div>',
                 unsafe_allow_html=True,
             )
-            with st.expander("Model settings"):
-                env_provider = os.getenv("LLM_PROVIDER", "groq").lower()
-                provider = st.selectbox(
-                    "LLM provider",
-                    ["groq", "ollama"],
-                    index=0 if env_provider == "groq" else 1,
-                    key="conversion_provider",
-                )
-                model_name = st.text_input(
-                    "Model",
-                    os.getenv("GROQ_MODEL", "llama-3.3-70b-versatile")
-                    if provider == "groq"
-                    else os.getenv("OLLAMA_MODEL", "qwen2.5-coder:7b"),
-                    key=f"conversion_model_{provider}",
-                )
             uploads = st.file_uploader(
                 "Choose files or drag them here",
                 type=[item.lstrip(".") for item in SUPPORTED_EXTENSIONS],
@@ -433,7 +592,7 @@ def main():
     with st.expander("View the documentation workflow"):
         st.iframe(
             render_workflow_svg(),
-            height=720,
+            height=800,
             alt="Code documentation workflow diagram",
         )
         with st.container():
@@ -445,24 +604,29 @@ def main():
             )
 
     if start_conversion:
-        new_ids = []
+        conversation_id = uuid.uuid4().hex
+        created_at = datetime.now(timezone.utc).isoformat()
+        file_items = []
+        pending_files = []
         for index, upload in enumerate(selected):
             path = save_upload(upload)
-            thread_id = uuid.uuid4().hex
-            config = {"configurable": {"thread_id": thread_id}}
+            file_id = uuid.uuid4().hex
+            config = {"configurable": {"thread_id": file_id}}
             initial_state = {
                 "uploaded_files": [path],
                 "current_file": path,
                 "rewrite_count": 0,
                 "execution_logs": [],
                 "revision_history": [],
+                "human_feedback_history": [],
                 "provider": provider,
                 "model_name": model_name,
                 "approval_status": "pending",
             }
-            st.session_state.status[thread_id] = {
+            file_items.append({
+                "id": file_id,
                 "filename": upload.name,
-                "created_at": datetime.now(timezone.utc).isoformat(),
+                "created_at": created_at,
                 "state": {
                     "processing_status": "processing" if index == 0 else "queued",
                 },
@@ -470,10 +634,24 @@ def main():
                 "_pending_state": initial_state,
                 "action_error": "",
                 "action_message": "",
-            }
-            new_ids.append(thread_id)
-        st.session_state["_pending_conversion_ids"].extend(new_ids)
-        st.session_state["active_conversion_id"] = new_ids[-1]
+            })
+            pending_files.append({
+                "conversation_id": conversation_id,
+                "file_id": file_id,
+            })
+        first_filename = selected[0].name
+        conversation_name = (
+            first_filename
+            if len(selected) == 1
+            else f"{first_filename} + {len(selected) - 1} more"
+        )
+        st.session_state.status[conversation_id] = {
+            "filename": conversation_name,
+            "created_at": created_at,
+            "files": file_items,
+        }
+        st.session_state["_pending_conversion_ids"].extend(pending_files)
+        st.session_state["active_conversion_id"] = conversation_id
         st.session_state.upload_widget_version += 1
         st.session_state["_history_storage_error"] = persist_browser_history(storage)
         st.rerun()
@@ -481,22 +659,27 @@ def main():
     pending_ids = st.session_state["_pending_conversion_ids"]
     if pending_ids:
         print_execution_graph(compiled_workflow)
-        for thread_id in list(pending_ids):
-            item = st.session_state.status[thread_id]
-            initial_state = item.pop("_pending_state")
-            item["state"] = {"processing_status": "processing"}
+        for pending_file in list(pending_ids):
+            conversation = st.session_state.status[pending_file["conversation_id"]]
+            file_item = next(
+                file
+                for file in conversation["files"]
+                if file["id"] == pending_file["file_id"]
+            )
+            initial_state = file_item.pop("_pending_state")
+            file_item["state"] = {"processing_status": "processing"}
             st.session_state["_history_storage_error"] = persist_browser_history(storage)
             try:
-                with st.spinner(f"Processing {item['filename']}"):
-                    result = compiled_workflow.invoke(initial_state, item["config"])
+                with st.spinner(f"Processing {file_item['filename']}"):
+                    result = compiled_workflow.invoke(initial_state, file_item["config"])
             except Exception as exc:
-                item["state"] = {
+                file_item["state"] = {
                     "processing_status": "error",
                     "guardrail_errors": [f"Processing failed: {exc}"],
                 }
             else:
-                item["state"] = result
-            pending_ids.remove(thread_id)
+                file_item["state"] = result
+            pending_ids.remove(pending_file)
             st.session_state["_history_storage_error"] = persist_browser_history(storage)
         st.rerun()
 
@@ -517,101 +700,14 @@ def main():
         st.markdown(
             '<div class="empty-state"><div class="empty-icon">↗</div>'
             "<strong>Select a conversion from history or upload source files</strong>"
-            "<span>Each uploaded file opens as its own conversion.</span>"
+            "<span>Each upload batch opens one conversation containing all selected files.</span>"
             "</div>",
             unsafe_allow_html=True,
         )
     else:
-        thread_id = active_id
-        item = statuses[thread_id]
-        state = item["state"]
-        with st.container(border=True):
-            top_col, status_col = st.columns([4, 1])
-            with top_col:
-                st.markdown(f"**{item['filename']}**")
-                st.caption(f"Status: {state.get('processing_status', 'unknown')}")
-            with status_col:
-                st.caption(f"Rewrites: {state.get('rewrite_count', 0)}")
-            if state.get("guardrail_errors"):
-                st.error("\n".join(state["guardrail_errors"]))
-            if state.get("processing_status") in {"blocked", "guardrail_failed", "error"}:
-                st.warning(
-                    "Human approval is unavailable because this file did not pass "
-                    "input validation or source-integrity checks."
-                )
-            if state.get("revision_error"):
-                st.error(state["revision_error"])
-            if item.get("action_error"):
-                st.error(item["action_error"])
-            if item.get("action_message"):
-                st.success(item["action_message"])
-
-            if state.get("documented_source"):
-                tabs = st.tabs(["Documented source", "README", "Call graph", "Review"])
-                with tabs[0]:
-                    st.code(state["documented_source"], language="python")
-                with tabs[1]:
-                    st.markdown(state.get("readme_content", ""))
-                with tabs[2]:
-                    st.iframe(
-                        render_call_graph_svg(state.get("file_analysis") or {}),
-                        height=420,
-                        alt="Python function call graph",
-                    )
-                with tabs[3]:
-                    st.json(state.get("review_result") or {})
-                    if state.get("revision_history"):
-                        for revision in state["revision_history"]:
-                            with st.expander(
-                                f"Revision {revision['rewrite_count']} — {revision.get('status', 'complete')}"
-                            ):
-                                st.write(revision.get("feedback", ""))
-                                if revision.get("error"):
-                                    st.error(revision["error"])
-
-            if state.get("__interrupt__"):
-                st.divider()
-                st.markdown("**Human review**")
-                st.info("Documentation is ready for your approval.")
-                st.caption("Approve the proposal, reject it, or request a bounded revision.")
-                if state.get("rewrite_count", 0) >= MAX_REWRITE_ATTEMPTS:
-                    st.warning("The maximum revision attempts have been used. Approve or reject this version.")
-                action_cols = st.columns([1.2, 1, 2.4])
-                if action_cols[0].button(
-                    "Approve and save",
-                    type="primary",
-                    key=f"approve-{thread_id}",
-                ):
-                    resume_workflow(compiled_workflow, item, "approve")
-                if action_cols[1].button(
-                    "Reject",
-                    key=f"reject-{thread_id}",
-                ):
-                    resume_workflow(compiled_workflow, item, "reject")
-                feedback = st.text_area(
-                    "Revision feedback",
-                    key=f"feedback-{thread_id}",
-                    placeholder="Describe what should change in the documentation.",
-                    disabled=state.get("rewrite_count", 0) >= MAX_REWRITE_ATTEMPTS,
-                )
-                if st.button(
-                    "Request revision",
-                    key=f"revise-{thread_id}",
-                    disabled=(
-                        not feedback.strip()
-                        or state.get("rewrite_count", 0) >= MAX_REWRITE_ATTEMPTS
-                    ),
-                ):
-                    resume_workflow(compiled_workflow, item, "revise", feedback.strip())
-
-            if state.get("output_paths"):
-                st.download_button(
-                    "Download approved output ZIP",
-                    make_zip(state["output_paths"]),
-                    file_name=f"{Path(item['filename']).stem}_approved.zip",
-                    mime="application/zip",
-                    key=f"download-{thread_id}",
-                )
+        item = statuses[active_id]
+        for file_item in item["files"]:
+            render_file_result(compiled_workflow, file_item)
 
 
 if __name__ == "__main__":

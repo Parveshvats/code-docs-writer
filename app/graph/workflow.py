@@ -3,12 +3,14 @@ from langgraph.graph import END, StateGraph
 from app.graph.checkpointer import create_checkpointer
 from app.graph.edges import (
     route_after_human_approval,
+    route_after_human_revision,
     route_after_input,
     route_after_output_guardrail,
     route_after_review,
 )
 from app.graph.nodes import (
     human_approval,
+    human_revision_docs,
     input_guardrail,
     output_guardrail,
     read_and_analyze,
@@ -29,6 +31,7 @@ def build_workflow():
     graph.add_node("review_docs", review_docs)
     graph.add_node("rewrite_docs", rewrite_docs)
     graph.add_node("human_approval", human_approval)
+    graph.add_node("human_revision_docs", human_revision_docs)
     graph.add_node("save_docs", save_docs)
     graph.add_node("end", lambda state: state)
 
@@ -50,8 +53,12 @@ def build_workflow():
     graph.add_edge("rewrite_docs", "output_guardrail")
     graph.add_conditional_edges("human_approval", route_after_human_approval, {
         "save_docs": "save_docs",
-        "rewrite_docs": "rewrite_docs",
+        "human_revision_docs": "human_revision_docs",
         "end": "end",
+    })
+    graph.add_conditional_edges("human_revision_docs", route_after_human_revision, {
+        "human_approval": "human_approval",
+        "output_guardrail": "output_guardrail",
     })
     graph.add_edge("save_docs", END)
     graph.add_edge("end", END)

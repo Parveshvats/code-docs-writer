@@ -14,6 +14,7 @@ class DocumentationState(TypedDict, total=False):
     review_feedback: list[str]
     rewrite_count: int
     human_feedback: str
+    human_feedback_history: list[dict[str, Any]]
     approval_status: str
     source_integrity_status: str
     guardrail_errors: list[str]

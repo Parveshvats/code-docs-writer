@@ -1,3 +1,5 @@
+import ast
+import tokenize
 from pathlib import Path
 
 from app.config.settings import MAX_FILE_SIZE_BYTES, SUPPORTED_EXTENSIONS
@@ -8,7 +10,16 @@ from app.tools.read_file import resolve_safe_path
 def validate_input(file_path: str, workspace_root: Path | None = None) -> tuple[bool, list[str], str]:
     errors: list[str] = []
     try:
-        path = resolve_safe_path(file_path)
+        if workspace_root is None:
+            path = resolve_safe_path(file_path)
+        else:
+            root = workspace_root.resolve()
+            candidate = Path(file_path).expanduser()
+            if not candidate.is_absolute():
+                candidate = root / candidate
+            path = candidate.resolve()
+            if not path.is_relative_to(root):
+                raise ValueError("Path traversal outside the workspace is not allowed.")
     except (ValueError, OSError) as exc:
         return False, [str(exc)], ""
 
@@ -22,13 +33,20 @@ def validate_input(file_path: str, workspace_root: Path | None = None) -> tuple[
     if path.stat().st_size > MAX_FILE_SIZE_BYTES:
         errors.append("File exceeds the configured maximum size.")
     try:
-        source = path.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        errors.append("File must contain valid UTF-8 text.")
+        with tokenize.open(path) as source_file:
+            source = source_file.read()
+    except (SyntaxError, UnicodeDecodeError) as exc:
+        errors.append(f"File has an invalid Python source encoding: {exc}")
         return False, errors, ""
     except OSError as exc:
         errors.append(f"File could not be read safely: {exc}")
         return False, errors, ""
+
+    try:
+        ast.parse(source, filename=path.name)
+    except SyntaxError as exc:
+        location = f" on line {exc.lineno}" if exc.lineno is not None else ""
+        errors.append(f"Invalid Python syntax{location}: {exc.msg}.")
 
     suspicious = contains_prompt_injection(source)
     if suspicious:
