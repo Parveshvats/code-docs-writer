@@ -105,8 +105,18 @@ def rewrite_docs(state: dict) -> dict:
     count = state.get("rewrite_count", 0) + 1
     if count > MAX_REWRITE_ATTEMPTS:
         count = MAX_REWRITE_ATTEMPTS
-    feedback = "\n".join(state.get("review_feedback", []) + ([state.get("human_feedback", "")] if state.get("human_feedback") else []))
-    source = state["documented_source"]
+    feedback_parts = [
+        *state.get("review_feedback", []),
+        *state.get("guardrail_errors", []),
+    ]
+    if state.get("human_feedback"):
+        feedback_parts.append(state["human_feedback"])
+    feedback = "\n".join(feedback_parts)
+    source = (
+        state["original_source"]
+        if state.get("source_integrity_status") == "failed"
+        else state["documented_source"]
+    )
     analysis = state["file_analysis"]
     history = [*state.get("revision_history", [])]
     try:

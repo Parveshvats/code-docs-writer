@@ -44,6 +44,7 @@ def build_workflow():
     graph.add_edge("write_docs", "output_guardrail")
     graph.add_conditional_edges("output_guardrail", route_after_output_guardrail, {
         "review_docs": "review_docs",
+        "rewrite_docs": "rewrite_docs",
         "end": "end",
     })
     graph.add_conditional_edges("review_docs", route_after_review, {

@@ -8,6 +8,8 @@ def route_after_input(state: dict) -> str:
 def route_after_output_guardrail(state: dict) -> str:
     if state.get("source_integrity_status") == "passed":
         return "review_docs"
+    if state.get("rewrite_count", 0) < MAX_REWRITE_ATTEMPTS:
+        return "rewrite_docs"
     return "end"
 
 

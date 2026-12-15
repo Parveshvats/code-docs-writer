@@ -40,6 +40,7 @@ def render_workflow_svg() -> str:
     <path class="edge conditional" d="M580 523 H664"/>
     <path class="edge conditional" d="M767 547 V575 H610 V523 H580"/>
     <path class="edge conditional" d="M871 523 H940 V348 H580"/>
+    <path class="edge conditional" d="M580 348 H625 V428 H664"/>
     <path class="edge conditional" d="M370 108 H298 V628 H235"/>
     <path class="edge conditional" d="M370 348 H282 V638 H235"/>
     <path class="edge conditional" d="M370 523 H266 V648 H235"/>
@@ -53,7 +54,8 @@ def render_workflow_svg() -> str:
     <text class="route" x="888" y="340">revision complete</text>
     <text class="route" x="486" y="477">pass / auto limit reached</text>
     <text class="route" x="245" y="101">unsafe</text>
-    <text class="route" x="247" y="337">integrity failed</text>
+    <text class="route" x="587" y="337">invalid output retry</text>
+    <text class="route" x="247" y="337">retry limit reached</text>
     <text class="route" x="269" y="513">reject</text>
     <text class="route" x="486" y="582">approve</text>
 

@@ -25,7 +25,8 @@ flowchart TD
     read_and_analyze --> write_docs
     write_docs --> output_guardrail
     output_guardrail -->|passed| review_docs
-    output_guardrail -->|failed| END
+    output_guardrail -->|failed and rewrites remain| rewrite_docs
+    output_guardrail -->|retry limit reached| END
     review_docs -->|pass or exhausted| human_approval
     review_docs -->|fail and rewrites remain| rewrite_docs
     rewrite_docs --> output_guardrail

@@ -1,11 +1,16 @@
 import uuid
+from pathlib import Path
 
 from app.agents.reviewer_agent import review_documentation
 from app.agents.documentation_agent import generate_documentation_deterministic
 from app.agents.documentation_agent import DocumentationGenerationError
 from app.config.settings import MAX_REWRITE_ATTEMPTS
 from app.graph import nodes as workflow_nodes
-from app.graph.edges import route_after_human_approval, route_after_review
+from app.graph.edges import (
+    route_after_human_approval,
+    route_after_output_guardrail,
+    route_after_review,
+)
 from app.graph.visualization import render_call_graph_svg, render_workflow_svg
 from app.tools.code_analyzer import analyze_python_source
 from app.graph.workflow import build_workflow, print_execution_graph
@@ -103,6 +108,8 @@ def test_workflow_svg_is_an_image_with_the_workflow_nodes():
     assert "Human approval" in svg
     assert "Apply human feedback" in svg
     assert "Automatic rewrite" in svg
+    assert "invalid output retry" in svg
+    assert "retry limit reached" in svg
 
 
 def test_call_graph_svg_uses_static_function_relationships():
@@ -209,11 +216,58 @@ def test_failed_human_revision_is_reported_and_returns_to_approval(monkeypatch):
     }
 
 
+def test_invalid_generated_python_is_rewritten_before_failing(monkeypatch):
+    revision_inputs = []
+
+    def generate(source, analysis, provider, model_name):
+        return "def broken():\n    value = 'unterminated\n", "", ""
+
+    def revise(source, analysis, feedback, provider, model_name):
+        revision_inputs.append((source, feedback))
+        return generate_documentation_deterministic(source, analysis)
+
+    monkeypatch.setattr(workflow_nodes, "generate_documentation", generate)
+    monkeypatch.setattr(workflow_nodes, "revise_documentation", revise)
+    compiled = build_workflow()
+    config = {"configurable": {"thread_id": f"pytest-invalid-output-{uuid.uuid4().hex}"}}
+    source_path = "sample_project/sample_one.py"
+    original_source = Path(source_path).read_text(encoding="utf-8")
+
+    result = compiled.invoke({
+        "uploaded_files": [source_path],
+        "current_file": source_path,
+        "rewrite_count": 0,
+        "execution_logs": [],
+        "revision_history": [],
+        "provider": "ollama",
+        "model_name": "test",
+    }, config)
+
+    assert result.get("__interrupt__")
+    assert result["source_integrity_status"] == "passed"
+    assert result["rewrite_count"] == 1
+    assert result["revision_history"][0]["status"] == "completed"
+    assert revision_inputs[0][0] == original_source
+    assert "Generated source is not valid Python" in revision_inputs[0][1]
+
+
 def test_automatic_retries_stop_at_limit_but_human_feedback_does_not():
     assert route_after_review({
         "review_result": {"passed": False},
         "rewrite_count": MAX_REWRITE_ATTEMPTS,
     }) == "human_approval"
+    assert route_after_output_guardrail({
+        "source_integrity_status": "failed",
+        "rewrite_count": 0,
+    }) == "rewrite_docs"
+    assert route_after_output_guardrail({
+        "source_integrity_status": "failed",
+        "rewrite_count": MAX_REWRITE_ATTEMPTS,
+    }) == "end"
+    assert route_after_output_guardrail({
+        "source_integrity_status": "passed",
+        "rewrite_count": MAX_REWRITE_ATTEMPTS,
+    }) == "review_docs"
     assert route_after_human_approval({
         "approval_status": "revise",
         "rewrite_count": MAX_REWRITE_ATTEMPTS,
