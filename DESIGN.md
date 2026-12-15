@@ -79,3 +79,5 @@ flowchart TD
 ## LLM Switching
 
 `app/config/llm_config.py` contains the only LLM factory. Groq and Ollama initialization is centralized. Agent nodes receive provider and model selections through state.
+
+The documentation prompt limits `documented_source` to concise docstrings and preserves existing ones unless feedback asks to revise them. README and call-graph content are returned separately.

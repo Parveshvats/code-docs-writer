@@ -8,6 +8,7 @@ from app.agents.documentation_agent import DocumentationGenerationError
 
 def test_generation_uses_the_selected_provider_and_model(monkeypatch):
     selected = {}
+    invoked_prompts = []
     response = {
         "documented_source": 'def f():\n    """Documented."""\n',
         "readme_content": "# Generated",
@@ -16,6 +17,7 @@ def test_generation_uses_the_selected_provider_and_model(monkeypatch):
 
     class FakeModel:
         def invoke(self, prompt):
+            invoked_prompts.append(prompt)
             return type("Response", (), {"content": json.dumps(response)})()
 
     def fake_get_llm(provider, model_name):
@@ -38,6 +40,11 @@ def test_generation_uses_the_selected_provider_and_model(monkeypatch):
         response["readme_content"],
         response["call_graph_mermaid"],
     )
+    prompt = invoked_prompts[0]
+    assert "add concise, accurate docstrings only where documentation is missing" in prompt
+    assert "Preserve existing docstrings verbatim" in prompt
+    assert "Do not add comments, examples" in prompt
+    assert "Put README and call-graph content only in their respective JSON fields" in prompt
 
 
 def test_generation_surfaces_model_errors_instead_of_using_fallback(monkeypatch):
