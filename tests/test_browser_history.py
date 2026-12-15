@@ -68,6 +68,8 @@ def test_batch_history_restores_as_one_conversation_with_multiple_files():
                 {
                     "id": first_file_id,
                     "filename": "first.py",
+                    "provider": "ollama",
+                    "model_name": "qwen-test",
                     "state": {"processing_status": "reviewed"},
                     "config": {"configurable": {"thread_id": first_file_id}},
                 },
@@ -93,6 +95,8 @@ def test_batch_history_restores_as_one_conversation_with_multiple_files():
         file["config"]["configurable"]["thread_id"]
         for file in restored[conversation_id]["files"]
     ] == [first_file_id, second_file_id]
+    assert restored[conversation_id]["files"][0]["provider"] == "ollama"
+    assert restored[conversation_id]["files"][0]["model_name"] == "qwen-test"
 
 
 def test_history_rejects_malformed_browser_data():

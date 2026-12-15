@@ -50,6 +50,8 @@ streamlit run app/ui/streamlit_app.py
 
 Upload one or more Python files, choose a provider/model, and start processing. Each upload batch appears as one conversation in the sidebar, with results and approval controls for each file shown together. Select a batch in the sidebar to return to it. History is saved in that browser's local storage; approved output files remain on the server.
 
+The selected provider and model are used for generation. Missing credentials, unavailable models, and invalid responses are reported instead of silently falling back to generated placeholders.
+
 When a run starts, an ASCII execution diagram is printed in the Streamlit server terminal. The UI also includes an expandable SVG workflow diagram and a download action.
 
 ## Tests

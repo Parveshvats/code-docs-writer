@@ -150,6 +150,10 @@ def render_file_result(compiled_workflow, item: dict) -> None:
         with top_col:
             st.markdown(f"**{item['filename']}**")
             st.caption(f"Status: {state.get('processing_status', 'unknown')}")
+            provider = state.get("provider", item.get("provider", ""))
+            model_name = state.get("model_name", item.get("model_name", ""))
+            if provider or model_name:
+                st.caption(f"Model: {provider} / {model_name}")
         with status_col:
             st.caption(
                 f"Automatic rewrites: {state.get('rewrite_count', 0)}"
@@ -157,11 +161,13 @@ def render_file_result(compiled_workflow, item: dict) -> None:
             )
         if state.get("guardrail_errors"):
             st.error("\n".join(state["guardrail_errors"]))
-        if state.get("processing_status") in {"blocked", "guardrail_failed", "error"}:
+        if state.get("processing_status") in {"blocked", "guardrail_failed"}:
             st.warning(
                 "Human approval is unavailable because this file did not pass "
                 "input validation or source-integrity checks."
             )
+        elif state.get("processing_status") == "error":
+            st.warning("Processing failed before review. Check the error details and model settings.")
         if state.get("revision_error"):
             st.error(state["revision_error"])
         if item.get("action_error"):
@@ -627,6 +633,8 @@ def main():
                 "id": file_id,
                 "filename": upload.name,
                 "created_at": created_at,
+                "provider": provider,
+                "model_name": model_name,
                 "state": {
                     "processing_status": "processing" if index == 0 else "queued",
                 },

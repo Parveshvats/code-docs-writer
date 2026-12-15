@@ -60,6 +60,8 @@ def _file_history_record(file_id: str, item: dict[str, Any]) -> dict[str, Any]:
         "id": file_id,
         "filename": item.get("filename", "Untitled"),
         "created_at": item.get("created_at", ""),
+        "provider": item.get("provider", state.get("provider", "")),
+        "model_name": item.get("model_name", state.get("model_name", "")),
         "state": persisted_state,
         "awaiting_approval": bool(state.get("__interrupt__")),
         "action_message": item.get("action_message", ""),
@@ -175,6 +177,8 @@ def decode_history(value: Any) -> dict[str, dict[str, Any]]:
             file_name = file_record.get("filename")
             file_created_at = file_record.get("created_at", "")
             state = file_record.get("state")
+            provider = file_record.get("provider", state.get("provider", "") if isinstance(state, dict) else "")
+            model_name = file_record.get("model_name", state.get("model_name", "") if isinstance(state, dict) else "")
             if (
                 not isinstance(file_id, str)
                 or len(file_id) != 32
@@ -182,6 +186,8 @@ def decode_history(value: Any) -> dict[str, dict[str, Any]]:
                 or not isinstance(file_name, str)
                 or not isinstance(file_created_at, str)
                 or not isinstance(state, dict)
+                or not isinstance(provider, str)
+                or not isinstance(model_name, str)
                 or (
                     "processing_status" in state
                     and not isinstance(state["processing_status"], str)
@@ -203,6 +209,8 @@ def decode_history(value: Any) -> dict[str, dict[str, Any]]:
                 "id": file_id,
                 "filename": file_name,
                 "created_at": file_created_at,
+                "provider": provider,
+                "model_name": model_name,
                 "state": state,
                 "config": {"configurable": {"thread_id": file_id}},
                 "action_message": file_record.get("action_message", ""),

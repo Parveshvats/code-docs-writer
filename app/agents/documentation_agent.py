@@ -56,8 +56,7 @@ def generate_documentation_deterministic(source: str, analysis: dict) -> tuple[s
 
 
 def generate_documentation(source: str, analysis: dict, provider: str = "groq",
-                           model_name: Optional[str] = None, feedback: str = "",
-                           strict: bool = False) -> tuple[str, str, str]:
+                           model_name: Optional[str] = None, feedback: str = "") -> tuple[str, str, str]:
     try:
         llm = get_llm(provider, model_name)
         prompt = (
@@ -77,8 +76,7 @@ def generate_documentation(source: str, analysis: dict, provider: str = "groq",
         result = json.loads(content)
         return result["documented_source"], result["readme_content"], result["call_graph_mermaid"]
     except Exception as exc:
-        if strict:
-            raise DocumentationGenerationError(
-                f"Documentation generation failed: {exc}"
-            ) from exc
-        return generate_documentation_deterministic(source, analysis)
+        selected_model = model_name or "configured default"
+        raise DocumentationGenerationError(
+            f"Documentation generation failed using {provider}/{selected_model}: {exc}"
+        ) from exc

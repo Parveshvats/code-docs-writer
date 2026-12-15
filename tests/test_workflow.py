@@ -30,7 +30,13 @@ def test_reviewer_passes_complete_documentation():
     assert review.passed
 
 
-def test_human_approval_pauses_and_rejection_prevents_save():
+def test_human_approval_pauses_and_rejection_prevents_save(monkeypatch):
+    monkeypatch.setattr(
+        workflow_nodes,
+        "generate_documentation",
+        lambda source, analysis, provider, model_name:
+            generate_documentation_deterministic(source, analysis),
+    )
     workflow = build_workflow()
     source = "sample_project/sample_one.py"
     config = {"configurable": {"thread_id": "pytest-human-reject"}}
