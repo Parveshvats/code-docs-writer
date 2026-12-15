@@ -228,6 +228,8 @@ __pycache__/
 *.pyc
 output/
 checkpoints.sqlite
+checkpoints.sqlite-shm
+checkpoints.sqlite-wal
 .uploads/
 .approved_output.zip
 *.egg-info/

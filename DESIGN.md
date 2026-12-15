@@ -2,13 +2,14 @@
 
 ## Architecture
 
-The application uses LangGraph for explicit graph routing and a separate tool, agent, guardrail, schema, and UI layer.
+The application uses LangGraph for explicit graph routing and a separate tool, agent, guardrail, schema, and browser UI layer.
 
 - `app/tools` safely reads and statically analyzes Python.
 - `app/agents` generates and reviews documentation.
 - `app/guardrails` validates input and output.
 - `app/graph` owns workflow state, routing, and interrupts.
-- `app/ui` provides Streamlit human interaction.
+- `app/api.py` serves the same-origin Flask API and coordinates background conversions.
+- `app/web` contains the plain HTML, CSS, and JavaScript interface.
 
 ## State
 
@@ -36,13 +37,13 @@ flowchart TD
 
 ## Human Approval
 
-The `human_approval` node calls LangGraph `interrupt()`. A stable `thread_id` allows approval or feedback to resume the exact paused execution. Human revisions increment the same bounded revision counter and return through output guardrails and review.
+The `human_approval` node calls LangGraph `interrupt()`. A stable `thread_id` allows approval or feedback to resume the exact paused execution. Automatic rewrites are bounded; human revisions remain unlimited and return through output guardrails and review.
 
 The UI keeps approve/reject/revision controls visible below the preview tabs. Revision errors are stored in state and shown with the prior valid proposal still available for approval or rejection. The retry router and UI both enforce the shared per-file revision limit.
 
 ## Workflow Diagram Rendering
 
-The workflow expander and per-file call graph display self-contained SVGs, with no external diagram service. Starting a conversion prints LangGraph's ASCII diagram to the Streamlit server terminal using the `grandalf` layout dependency.
+The workflow expander and per-file call graph display self-contained SVGs, with no external diagram service. Starting a conversion prints LangGraph's ASCII diagram to the application server terminal using the `grandalf` layout dependency.
 
 ## Guardrails
 
@@ -52,7 +53,8 @@ Input validation checks extension, size, workspace containment, sensitive filena
 
 ```mermaid
 flowchart TD
-    UI[streamlit_app] --> WF[build_workflow]
+    UI[JavaScript browser UI] --> API[Flask API]
+    API --> WF[build_workflow]
     WF --> IG[input_guardrail]
     IG --> RV[resolve_safe_path]
     IG --> VI[validate_input]

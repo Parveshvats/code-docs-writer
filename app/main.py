@@ -1,6 +1,6 @@
-"""Console entry point for the documentation workflow."""
+"""Start the DocuFlow web application."""
 
-from app.ui.streamlit_app import main
+from app.api import main
 
 
 if __name__ == "__main__":

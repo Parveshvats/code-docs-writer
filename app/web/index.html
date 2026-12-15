@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f4f6fb">
+    <title>DocuFlow | Code Documentation</title>
+    <link rel="icon" href="data:,">
+    <link rel="stylesheet" href="/assets/styles.css">
+    <script src="/assets/app.js" defer></script>
+  </head>
+  <body>
+    <button class="mobile-menu" id="mobile-menu" type="button" aria-label="Toggle sidebar" aria-expanded="false">
+      <span></span><span></span><span></span>
+    </button>
+    <div class="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="brand">
+          <div class="brand-mark">D</div>
+          <div>DocuFlow<small>CODE DOCUMENTATION</small></div>
+        </div>
+        <button class="button button-primary new-conversion" id="new-conversion" type="button">
+          <span aria-hidden="true">＋</span> New conversion
+        </button>
+
+        <div class="side-label">WORKSPACE</div>
+        <button class="workspace-link" type="button" disabled>
+          <span aria-hidden="true">▤</span> Documentation
+        </button>
+
+        <details class="model-settings">
+          <summary><span aria-hidden="true">⚙</span> Model settings</summary>
+          <div class="settings-fields">
+            <label for="provider">LLM provider</label>
+            <select id="provider" name="provider">
+              <option value="groq">Groq</option>
+              <option value="ollama">Ollama</option>
+            </select>
+            <label for="model-name">Model</label>
+            <input id="model-name" name="model_name" autocomplete="off" spellcheck="false">
+            <p class="field-note">Changes apply to your next conversion.</p>
+          </div>
+        </details>
+
+        <div class="side-label history-heading">
+          <span>CONVERSION HISTORY</span>
+          <span class="history-count" id="history-count">0</span>
+        </div>
+        <div class="history-list" id="history-list"></div>
+        <div class="side-note" id="history-empty">
+          Your recent conversions will appear here and stay saved in this browser.
+        </div>
+        <div class="side-alert" id="history-error" role="status" hidden></div>
+        <div class="side-footer"><span aria-hidden="true">●</span> &nbsp; Saved in this browser</div>
+      </aside>
+
+      <main class="main-content">
+        <header class="workspace-header">
+          <div>
+            <p class="eyebrow">DOCUMENTATION WORKSPACE</p>
+            <h1 class="workspace-title">Turn your code into clear documentation</h1>
+            <p class="workspace-subtitle">
+              Upload source files, review the AI-generated documentation, and save only what you approve.
+            </p>
+          </div>
+          <div class="ai-pill"><span class="ai-dot">●</span> AI review enabled</div>
+        </header>
+
+        <section class="upload-card card" id="upload-section">
+          <div class="section-heading">
+            <span class="step-number">01</span>
+            <span>Start a conversion</span>
+          </div>
+          <p class="section-hint">Choose source files to document.</p>
+          <label class="upload-dropzone" id="upload-dropzone" for="source-files">
+            <span class="upload-icon" aria-hidden="true">↥</span>
+            <strong>Choose files or drag them here</strong>
+            <span>Python source files only (.py and .pyi)</span>
+            <input id="source-files" type="file" accept=".py,.pyi" multiple>
+          </label>
+          <div class="selected-files" id="selected-files" aria-live="polite">
+            <span class="muted">No files selected</span>
+          </div>
+          <div class="upload-actions">
+            <button class="button button-primary" id="generate-button" type="button" disabled>
+              Generate documentation <span aria-hidden="true">→</span>
+            </button>
+            <span class="muted" id="upload-hint"></span>
+          </div>
+        </section>
+
+        <details class="workflow-panel card">
+          <summary>View the documentation workflow</summary>
+          <div class="workflow-image" id="workflow-image">
+            <span class="muted">Loading workflow diagram…</span>
+          </div>
+          <a class="button button-secondary download-workflow" href="/api/workflow.svg" download="documentation_workflow.svg">
+            Download workflow SVG
+          </a>
+        </details>
+
+        <section class="conversion-section">
+          <p class="eyebrow conversion-eyebrow">YOUR CONVERSION</p>
+          <h2>Review your documentation</h2>
+          <div id="conversion-content">
+            <div class="empty-state">
+              <div class="empty-icon" aria-hidden="true">↗</div>
+              <strong>Select a conversion from history or upload source files</strong>
+              <span>Each upload batch opens one conversation containing all selected files.</span>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+    <div class="sidebar-scrim" id="sidebar-scrim"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  </body>
+</html>
