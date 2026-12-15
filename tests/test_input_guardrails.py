@@ -49,7 +49,22 @@ def test_invalid_python_reports_syntax_error(tmp_path):
     safe, errors, _ = validate_input(str(path), workspace_root=tmp_path)
 
     assert not safe
-    assert any("Invalid Python syntax on line 1" in error for error in errors)
+    assert any("Could not parse this file as Python on line 1" in error for error in errors)
+
+
+def test_ruby_source_with_python_extension_explains_language_mismatch(tmp_path):
+    path = tmp_path / "ruby_example.py"
+    path.write_text(
+        'class Greeter\n  def initialize(name = "World")\n'
+        '    @name = name.capitalize\n  end\nend\n',
+        encoding="utf-8",
+    )
+
+    safe, errors, _ = validate_input(str(path), workspace_root=tmp_path)
+
+    assert not safe
+    assert any("may contain another language" in error for error in errors)
+    assert any("only Python source is supported" in error for error in errors)
 
 
 def test_python_encoding_cookie_is_respected(tmp_path):

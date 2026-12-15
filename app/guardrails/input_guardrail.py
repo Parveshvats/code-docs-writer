@@ -46,7 +46,10 @@ def validate_input(file_path: str, workspace_root: Path | None = None) -> tuple[
         ast.parse(source, filename=path.name)
     except SyntaxError as exc:
         location = f" on line {exc.lineno}" if exc.lineno is not None else ""
-        errors.append(f"Invalid Python syntax{location}: {exc.msg}.")
+        errors.append(
+            f"Could not parse this file as Python{location}: {exc.msg}. "
+            "It may contain another language; only Python source is supported."
+        )
 
     suspicious = contains_prompt_injection(source)
     if suspicious:
