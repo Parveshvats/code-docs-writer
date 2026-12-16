@@ -414,6 +414,122 @@ button:disabled { cursor: not-allowed; opacity: .58; }
 .feedback-submit-row { display: flex; align-items: center; gap: 8px; }
 .download-approved { margin-top: 11px; }
 .loading-dots { color: #71819b; font-size: 9px; }
+.execution-timeline {
+  margin-top: 12px;
+  border: 1px solid #edf0f6;
+  border-radius: 8px;
+  background: #fbfcff;
+}
+.execution-timeline > summary {
+  padding: 9px 10px;
+  color: #536580;
+  cursor: pointer;
+  font-size: 9px;
+  font-weight: 700;
+}
+.timeline-list { border-top: 1px solid #edf0f6; }
+.timeline-item { border-bottom: 1px solid #edf0f6; }
+.timeline-item:last-child { border-bottom: 0; }
+.timeline-item > summary {
+  display: grid;
+  grid-template-columns: 96px minmax(90px, 1fr) 64px auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 9px;
+  list-style: none;
+}
+.timeline-status {
+  display: inline-flex;
+  width: fit-content;
+  padding: 3px 6px;
+  border-radius: 10px;
+  background: #edf1f7;
+  color: #687993;
+  font-size: 8px;
+  font-weight: 800;
+  text-transform: uppercase;
+}
+.timeline-item.completed .timeline-status { background: #e8f4ed; color: #397b59; }
+.timeline-item.failed .timeline-status, .timeline-item.error .timeline-status { background: #fdeaea; color: #a94c49; }
+.timeline-item.running .timeline-status, .timeline-item.retrying .timeline-status { background: #edf2ff; color: #315ebd; }
+.timeline-node { color: #344966; font-weight: 700; }
+.timeline-duration { color: #8795ad; text-align: right; }
+.timeline-kind { color: #8795ad; font-size: 8px; text-transform: uppercase; }
+.approval-cycle { border-bottom: 1px solid #edf0f6; }
+.approval-cycle > summary {
+  display: grid;
+  grid-template-columns: minmax(112px, auto) minmax(100px, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  cursor: pointer;
+  font-size: 9px;
+  list-style: none;
+}
+.approval-cycle:last-child { border-bottom: 0; }
+.approval-cycle .timeline-status { background: #edf1f7; color: #687993; }
+.approval-cycle.approval-requested .timeline-status { background: #e8efff; color: #315ebd; }
+.approval-cycle.waiting-for-approval .timeline-status { background: #fff0dc; color: #a45b14; }
+.approval-cycle.revision-requested .timeline-status { background: #fff7d9; color: #927000; }
+.approval-cycle.user-approved .timeline-status { background: #e8f4ed; color: #397b59; }
+.approval-cycle.user-rejected .timeline-status,
+.approval-cycle.failed .timeline-status { background: #fdeaea; color: #a94c49; }
+.approval-cycle-content { padding: 0 10px 10px; border-top: 1px dashed #edf0f6; }
+.approval-cycle-timing { padding: 8px 0 2px; color: #7889a6; font-size: 8px; line-height: 1.5; }
+.approval-cycle-events { display: grid; gap: 6px; margin: 8px 0 0; padding: 0; list-style: none; }
+.approval-event {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(130px, auto) 1fr;
+  gap: 3px 10px;
+  padding: 7px 8px 7px 18px;
+  border-radius: 6px;
+  background: #f2f4f7;
+  color: #687993;
+  font-size: 8px;
+}
+.approval-event::before {
+  position: absolute;
+  top: 10px;
+  left: 8px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #8795ad;
+  content: "";
+}
+.approval-event time { color: #8795ad; text-align: right; }
+.approval-event p { grid-column: 1 / -1; margin: 2px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-event.approval-requested::before { background: #315ebd; }
+.approval-event.waiting-for-approval::before { background: #dc8a26; }
+.approval-event.revision-requested::before { background: #d3a900; }
+.approval-event.user-approved::before { background: #47a36c; }
+.approval-event.user-rejected::before,
+.approval-event.failed::before { background: #c4504d; }
+.timeline-details {
+  padding: 8px 10px 10px;
+  border-top: 1px dashed #edf0f6;
+  color: #526580;
+  font-size: 8px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.resume-conversion { margin-top: 9px; }
+.duplicate-dialog {
+  width: min(520px, calc(100vw - 32px));
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 18px;
+  color: var(--ink);
+  box-shadow: 0 18px 50px rgb(23 43 77 / 20%);
+}
+.duplicate-dialog::backdrop { background: rgb(23 43 77 / 32%); }
+.duplicate-dialog h2 { margin: 0 0 12px; font-size: 16px; }
+.duplicate-dialog p { margin: 6px 0; color: #526580; font-size: 10px; overflow-wrap: anywhere; }
+.duplicate-actions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 14px; }
 .mobile-menu {
   display: none;
   position: fixed;

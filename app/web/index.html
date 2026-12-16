@@ -113,6 +113,18 @@
       </main>
     </div>
     <div class="sidebar-scrim" id="sidebar-scrim"></div>
+    <dialog class="duplicate-dialog" id="duplicate-dialog">
+      <form method="dialog" id="duplicate-form">
+        <h2>Duplicate or previous conversion found</h2>
+        <div id="duplicate-details"></div>
+        <div class="duplicate-actions">
+          <button class="button button-primary" type="button" value="convert" id="duplicate-convert">Convert Again</button>
+          <button class="button button-secondary" type="button" value="resume" id="duplicate-resume">Resume Previous</button>
+          <button class="button button-secondary" type="button" value="view" id="duplicate-view">View Previous</button>
+          <button class="button button-danger" type="button" value="cancel" id="duplicate-cancel">Cancel Upload</button>
+        </div>
+      </form>
+    </dialog>
     <div class="toast" id="toast" role="status" aria-live="polite"></div>
   </body>
 </html>

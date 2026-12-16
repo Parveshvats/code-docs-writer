@@ -1,6 +1,8 @@
 import uuid
 from pathlib import Path
 
+import pytest
+
 from app.agents.reviewer_agent import review_documentation
 from app.agents.documentation_agent import generate_documentation_deterministic
 from app.agents.documentation_agent import DocumentationGenerationError
@@ -272,3 +274,200 @@ def test_automatic_retries_stop_at_limit_but_human_feedback_does_not():
         "approval_status": "revise",
         "rewrite_count": MAX_REWRITE_ATTEMPTS,
     }) == "human_revision_docs"
+
+
+def test_native_checkpoint_survives_rebuilding_the_workflow(monkeypatch):
+    monkeypatch.setattr(
+        workflow_nodes,
+        "generate_documentation",
+        lambda source, analysis, provider, model_name:
+            generate_documentation_deterministic(source, analysis),
+    )
+    thread_id = f"pytest-restart-{uuid.uuid4().hex}"
+    config = {"configurable": {"thread_id": thread_id}}
+    initial = {
+        "uploaded_files": ["sample_project/sample_one.py"],
+        "current_file": "sample_project/sample_one.py",
+        "rewrite_count": 0,
+        "execution_logs": [],
+        "revision_history": [],
+        "human_feedback_history": [],
+        "provider": "ollama",
+        "model_name": "test",
+    }
+
+    first_workflow = build_workflow()
+    waiting = first_workflow.invoke(initial, config)
+    assert waiting.get("__interrupt__")
+
+    rebuilt_workflow = build_workflow()
+    resumed = rebuilt_workflow.invoke(Command(resume={"action": "approve"}), config)
+    assert resumed["processing_status"] == "saved"
+
+
+def test_execution_trace_separates_approval_cycles_and_ends_at_save(monkeypatch, tmp_path):
+    from app.execution_store import ExecutionStore
+    import app.graph.checkpointer as checkpointer_module
+    import app.graph.workflow as workflow_module
+
+    monkeypatch.setattr(
+        workflow_nodes,
+        "generate_documentation",
+        lambda source, analysis, provider, model_name:
+            generate_documentation_deterministic(source, analysis),
+    )
+
+    database = tmp_path / "checkpoints.sqlite"
+    monkeypatch.setattr(workflow_module, "WORKSPACE_ROOT", tmp_path)
+    monkeypatch.setattr(checkpointer_module, "WORKSPACE_ROOT", tmp_path)
+    file_id = uuid.uuid4().hex
+    conversion_id = uuid.uuid4().hex
+    store = ExecutionStore(database)
+    store.register_conversion(
+        conversion_id,
+        "sample_one.py",
+        "2026-12-16T00:00:00+00:00",
+        [{
+            "id": file_id,
+            "filename": "sample_one.py",
+            "created_at": "2026-12-16T00:00:00+00:00",
+            "provider": "ollama",
+            "model_name": "test",
+            "initial_state": {},
+        }],
+    )
+    config = {
+        "configurable": {
+            "thread_id": file_id,
+            "conversion_id": conversion_id,
+        }
+    }
+    initial = {
+        "uploaded_files": ["sample_project/sample_one.py"],
+        "current_file": "sample_project/sample_one.py",
+        "rewrite_count": MAX_REWRITE_ATTEMPTS,
+        "execution_logs": [],
+        "revision_history": [],
+        "human_feedback_history": [],
+        "provider": "ollama",
+        "model_name": "test",
+    }
+
+    workflow = build_workflow()
+    waiting = workflow.invoke(initial, config)
+    assert waiting.get("__interrupt__")
+
+    first_trace = store.get_file_trace(file_id)
+    lifecycle = [event for event in first_trace["events"] if event["event_type"] == "lifecycle"]
+    assert [event["status"] for event in lifecycle] == [
+        "Approval Requested", "Waiting for Approval",
+    ]
+    assert not any(
+        event["node"] == "human_approval" and event["event_type"] == "node"
+        for event in first_trace["events"]
+    )
+
+    revised = workflow.invoke(
+        Command(resume={"action": "revise", "feedback": "Add usage details"}),
+        config,
+    )
+    assert revised.get("__interrupt__")
+
+    rebuilt = build_workflow()
+    completed = rebuilt.invoke(Command(resume={"action": "approve"}), config)
+    assert completed["processing_status"] == "saved"
+
+    trace = store.get_file_trace(file_id)
+    events = trace["events"]
+    assert [event["execution_order"] for event in events] == list(range(1, len(events) + 1))
+    approval_cycles = {
+        event["approval_cycle_id"]
+        for event in events
+        if event["status"] == "Waiting for Approval"
+    }
+    assert len(approval_cycles) == 2
+    node_events = [event["node"] for event in events if event["event_type"] == "node"]
+    assert node_events[-1] == "save_docs"
+    assert "human_revision_docs" in node_events
+    assert not any(
+        event["event_type"] == "node"
+        for event in events[events.index(next(e for e in events if e["node"] == "save_docs")) + 1:]
+    )
+    store.update_file_status(file_id, "Completed", completed)
+    store.mark_conversion_complete(conversion_id, "Completed")
+    assert store.list_conversions()[0]["status"] == "Completed"
+
+
+def test_node_retry_budget_is_two_and_resume_updates_checkpoint_settings(monkeypatch, tmp_path):
+    from app.execution_store import ExecutionStore
+    import app.graph.checkpointer as checkpointer_module
+    import app.graph.workflow as workflow_module
+
+    def fail_generation(*args, **kwargs):
+        raise DocumentationGenerationError("Invalid LLM connection settings")
+
+    monkeypatch.setattr(workflow_nodes, "generate_documentation", fail_generation)
+    monkeypatch.setattr(workflow_module, "WORKSPACE_ROOT", tmp_path)
+    monkeypatch.setattr(checkpointer_module, "WORKSPACE_ROOT", tmp_path)
+    store = ExecutionStore(tmp_path / "checkpoints.sqlite")
+    file_id = uuid.uuid4().hex
+    conversion_id = uuid.uuid4().hex
+    store.register_conversion(
+        conversion_id,
+        "sample_one.py",
+        "2026-12-16T00:00:00+00:00",
+        [{
+            "id": file_id,
+            "filename": "sample_one.py",
+            "created_at": "2026-12-16T00:00:00+00:00",
+            "provider": "ollama",
+            "model_name": "invalid",
+            "initial_state": {},
+        }],
+    )
+    config = {
+        "configurable": {
+            "thread_id": file_id,
+            "conversion_id": conversion_id,
+        }
+    }
+    workflow = build_workflow()
+    initial = {
+        "uploaded_files": ["sample_project/sample_one.py"],
+        "current_file": "sample_project/sample_one.py",
+        "rewrite_count": 0,
+        "execution_logs": [],
+        "revision_history": [],
+        "human_feedback_history": [],
+        "provider": "ollama",
+        "model_name": "invalid",
+    }
+
+    with pytest.raises(DocumentationGenerationError):
+        workflow.invoke(initial, config)
+
+    failed_trace = store.get_file_trace(file_id)
+    assert len([event for event in failed_trace["events"] if event["event_type"] == "retry"]) == 2
+    assert [event["node"] for event in failed_trace["events"] if event["status"] == "Completed"].count(
+        "input_guardrail"
+    ) == 1
+    assert [event["node"] for event in failed_trace["events"] if event["status"] == "Completed"].count(
+        "read_and_analyze"
+    ) == 1
+
+    monkeypatch.setattr(
+        workflow_nodes,
+        "generate_documentation",
+        lambda source, analysis, provider, model_name:
+            generate_documentation_deterministic(source, analysis),
+    )
+    workflow.update_state(config, {"provider": "ollama", "model_name": "corrected-model"})
+    resumed = workflow.invoke(None, config)
+
+    assert resumed.get("__interrupt__")
+    assert resumed["model_name"] == "corrected-model"
+    trace = store.get_file_trace(file_id)
+    assert len([event for event in trace["events"] if event["event_type"] == "retry"]) == 2
+    assert [event["node"] for event in trace["events"] if event["status"] == "Completed"].count(
+        "input_guardrail"
+    ) == 1

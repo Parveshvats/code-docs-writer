@@ -18,6 +18,7 @@ const PERSISTED_STATE_KEYS = [
   "revision_error",
   "provider",
   "model_name",
+  "execution_trace",
 ];
 
 const ui = {
@@ -40,6 +41,12 @@ const ui = {
   conversionContent: document.querySelector("#conversion-content"),
   workflowImage: document.querySelector("#workflow-image"),
   toast: document.querySelector("#toast"),
+  duplicateDialog: document.querySelector("#duplicate-dialog"),
+  duplicateDetails: document.querySelector("#duplicate-details"),
+  duplicateConvert: document.querySelector("#duplicate-convert"),
+  duplicateResume: document.querySelector("#duplicate-resume"),
+  duplicateView: document.querySelector("#duplicate-view"),
+  duplicateCancel: document.querySelector("#duplicate-cancel"),
 };
 
 const appState = {
@@ -56,6 +63,7 @@ const appState = {
   toastTimer: null,
   pollTimer: null,
   pollInProgress: false,
+  duplicateDecision: null,
 };
 
 function escapeHtml(value) {
@@ -82,7 +90,10 @@ async function apiRequest(url, options = {}) {
     ? await response.json()
     : null;
   if (!response.ok) {
-    throw new Error(body?.error || `Request failed (${response.status}).`);
+    const error = new Error(body?.error || `Request failed (${response.status}).`);
+    error.status = response.status;
+    error.body = body;
+    throw error;
   }
   return body;
 }
@@ -358,6 +369,163 @@ function renderAutomaticRevisions(history = []) {
     </details>`).join("");
 }
 
+function formatExecutionTimestamp(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? String(value) : date.toLocaleString();
+}
+
+function approvalEventLabel(event) {
+  const labels = {
+    "Approval Requested": "Approval requested",
+    "Waiting for Approval": "Waiting for approval",
+    "Revision Requested": "User requested revision",
+    "User Approved": "User approved",
+    "User Rejected": "User rejected",
+    "Workflow Resumed": "Workflow resumed",
+    Failed: "Workflow resume failed",
+  };
+  return labels[event.status] || event.status || "Approval event";
+}
+
+function approvalCycleOutcome(events) {
+  const response = [...events].reverse().find((event) =>
+    ["User Approved", "User Rejected", "Revision Requested", "Failed"].includes(event.status),
+  );
+  if (response) return response.status;
+  if (events.some((event) => event.status === "Waiting for Approval")) {
+    return "Waiting for Approval";
+  }
+  if (events.some((event) => event.status === "Workflow Resumed")) {
+    return "Workflow Resumed";
+  }
+  return "Approval Requested";
+}
+
+function approvalCycleWait(events) {
+  const waiting = events.find((event) => event.status === "Waiting for Approval");
+  const response = events.find((event) =>
+    ["User Approved", "User Rejected", "Revision Requested"].includes(event.status),
+  );
+  const start = Date.parse(waiting?.started_at || waiting?.created_at || "");
+  const end = Date.parse(response?.started_at || response?.created_at || "");
+  if (!Number.isFinite(start)) return "";
+  if (!Number.isFinite(end)) return "Waiting: in progress";
+  const seconds = Math.max(0, Math.round((end - start) / 1000));
+  if (seconds < 60) return `Total wait: ${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  return `Total wait: ${minutes}m ${seconds % 60}s`;
+}
+
+function renderApprovalCycle(cycle, number) {
+  const events = cycle.events;
+  const outcome = approvalCycleOutcome(events);
+  const requested = events.find((event) => event.status === "Approval Requested")
+    || events.find((event) => event.status === "Waiting for Approval");
+  const response = [...events].reverse().find((event) =>
+    ["User Approved", "User Rejected", "Revision Requested"].includes(event.status),
+  );
+  const resumed = [...events].reverse().find((event) => event.status === "Workflow Resumed");
+  const timing = [
+    requested ? `Requested: ${formatExecutionTimestamp(requested.started_at || requested.created_at)}` : "",
+    response ? `Response: ${formatExecutionTimestamp(response.started_at || response.created_at)}` : "",
+    resumed ? `Resumed: ${formatExecutionTimestamp(resumed.started_at || resumed.created_at)}` : "",
+    approvalCycleWait(events),
+  ].filter(Boolean).map(escapeHtml).join(" · ");
+
+  return `
+    <details class="approval-cycle ${escapeHtml(outcome.toLowerCase().replaceAll(" ", "-"))}">
+      <summary>
+        <span class="timeline-status">${escapeHtml(outcome)}</span>
+        <span class="timeline-node">Approval Cycle ${number}</span>
+        <span class="timeline-kind">${events.length} events</span>
+      </summary>
+      <div class="approval-cycle-content">
+        ${timing ? `<div class="approval-cycle-timing">${timing}</div>` : ""}
+        <ol class="approval-cycle-events">
+          ${events.map((event) => {
+            const timestamp = formatExecutionTimestamp(
+              event.started_at || event.completed_at || event.created_at,
+            );
+            const feedback = event.action_details?.feedback;
+            return `
+              <li class="approval-event ${escapeHtml(event.status.toLowerCase().replaceAll(" ", "-"))}">
+                <span class="approval-event-name">${escapeHtml(approvalEventLabel(event))}</span>
+                ${timestamp ? `<time>${escapeHtml(timestamp)}</time>` : ""}
+                ${feedback ? `<p>${escapeHtml(feedback)}</p>` : ""}
+                ${event.error ? `<p class="feedback-error">${escapeHtml(event.error)}</p>` : ""}
+              </li>`;
+          }).join("")}
+        </ol>
+      </div>
+    </details>`;
+}
+
+function renderExecutionEvent(event) {
+  const status = String(event.status || "Pending").toLowerCase();
+  const eventType = String(event.event_type || "node");
+  const displayName = event.node || "workflow";
+  const duration = event.duration_ms == null ? "" : `${event.duration_ms} ms`;
+  const details = [
+    `Event type: ${escapeHtml(eventType)}`,
+    event.started_at ? `Started: ${escapeHtml(formatExecutionTimestamp(event.started_at))}` : "",
+    event.completed_at ? `Completed: ${escapeHtml(formatExecutionTimestamp(event.completed_at))}` : "",
+    event.retry_attempt ? `Retry attempt: ${escapeHtml(event.retry_attempt)}` : "",
+    event.action_details?.action
+      ? `Human action: ${escapeHtml(event.action_details.action)}${event.action_details.feedback ? ` — ${escapeHtml(event.action_details.feedback)}` : ""}`
+      : "",
+    event.error ? `Error: ${escapeHtml(event.error)}` : "",
+    event.stack_trace ? `Stack trace: ${escapeHtml(event.stack_trace)}` : "",
+  ].filter(Boolean).join("<br>");
+  return `
+    <details class="timeline-item ${escapeHtml(status)}">
+      <summary>
+        <span class="timeline-status">${escapeHtml(event.status || "Pending")}</span>
+        <span class="timeline-node">${escapeHtml(displayName)}</span>
+        <span class="timeline-kind">${escapeHtml(eventType)}</span>
+        <span class="timeline-duration">${escapeHtml(duration)}</span>
+      </summary>
+      <div class="timeline-details">
+        ${details || '<span class="muted">No additional details.</span>'}
+      </div>
+    </details>`;
+}
+
+function renderExecutionTimeline(state = {}) {
+  const trace = state.execution_trace || {};
+  const events = trace.events || [];
+  if (!events.length) {
+    return '<details class="execution-timeline"><summary>Execution timeline</summary><p class="muted">No execution events recorded yet.</p></details>';
+  }
+  const lastCheckpoint = trace.last_checkpoint || "None";
+  const cycles = new Map();
+  for (const event of events) {
+    const cycleId = event.approval_cycle_id || event.action_details?.approval_cycle_id;
+    if (event.event_type !== "lifecycle" || !cycleId) continue;
+    if (!cycles.has(cycleId)) cycles.set(cycleId, []);
+    cycles.get(cycleId).push(event);
+  }
+
+  const renderedCycles = new Set();
+  let cycleNumber = 0;
+  const timeline = events.map((event) => {
+    const cycleId = event.approval_cycle_id || event.action_details?.approval_cycle_id;
+    if (event.event_type === "lifecycle" && cycleId) {
+      if (renderedCycles.has(cycleId)) return "";
+      renderedCycles.add(cycleId);
+      cycleNumber += 1;
+      return renderApprovalCycle({ id: cycleId, events: cycles.get(cycleId) }, cycleNumber);
+    }
+    return renderExecutionEvent(event);
+  }).join("");
+
+  return `
+    <details class="execution-timeline" open>
+      <summary>Execution timeline · Last checkpoint: ${escapeHtml(lastCheckpoint)}</summary>
+      <div class="timeline-list">${timeline}</div>
+    </details>`;
+}
+
 function renderFile(file) {
   const state = file.state || {};
   const id = file.id;
@@ -365,6 +533,8 @@ function renderFile(file) {
   const provider = state.provider || file.provider || "";
   const modelName = state.model_name || file.model_name || "";
   const rewriteCount = state.rewrite_count || 0;
+  const retryCount = (state.execution_trace?.events || [])
+    .filter((event) => event.event_type === "retry").length;
   const warning = ["blocked", "guardrail_failed"].includes(status)
     ? '<div class="notice warning">Human approval is unavailable because this file did not pass input validation or source-integrity checks.</div>'
     : status === "error"
@@ -385,6 +555,12 @@ function renderFile(file) {
       ? `<div class="notice success">${escapeHtml(file.action_message)}</div>`
       : "",
   ].join("");
+  const traceStatus = String(state.execution_trace?.status || "").toLowerCase();
+  const resumable = ["failed", "interrupted", "error"].includes(status)
+    || ["failed", "interrupted"].includes(traceStatus);
+  const resumeButton = resumable
+    ? `<button class="button button-secondary resume-conversion" type="button" data-action="resume" data-file="${escapeHtml(id)}">Resume from checkpoint</button>`
+    : "";
 
   let tabs = "";
   if (state.documented_source) {
@@ -464,9 +640,14 @@ function renderFile(file) {
             ? `<div class="file-model">Model: ${escapeHtml(provider)} / ${escapeHtml(modelName)}</div>`
             : ""}
         </div>
-        <div class="rewrite-counter">Automatic rewrites: ${escapeHtml(rewriteCount)} / ${escapeHtml(appState.config?.max_rewrite_attempts ?? 2)}</div>
+        <div class="rewrite-counter">
+          Retries: ${escapeHtml(retryCount)}<br>
+          Automatic rewrites: ${escapeHtml(rewriteCount)} / ${escapeHtml(appState.config?.max_rewrite_attempts ?? 2)}
+        </div>
       </div>
       ${notices}
+      ${renderExecutionTimeline(state)}
+      ${resumeButton}
       ${status === "queued" || status === "processing"
         ? '<p class="loading-dots">Generating documentation…</p>'
         : ""}
@@ -528,6 +709,43 @@ function updateSelectedFiles(files) {
   }
 }
 
+async function promptForDuplicates(files) {
+  const form = new FormData();
+  files.forEach((file) => form.append("files", file, file.name));
+  const check = await apiRequest("/api/uploads/check", { method: "POST", body: form });
+  const detected = (check.files || []).map((file) => ({
+    ...file,
+    match: (file.matches || [])[0] || null,
+  })).find((file) => file.match);
+  if (!detected) return { choice: "convert", allowDuplicate: false, match: null };
+
+  const match = detected.match;
+  const reasonLabels = {
+    exact_duplicate: "Exact duplicate: same filename and SHA-256 content",
+    identical_content: "Identical content with a different filename",
+    same_filename: "Same filename with different content",
+  };
+  ui.duplicateDetails.innerHTML = `
+    <p><strong>File:</strong> ${escapeHtml(detected.filename)}</p>
+    <p><strong>Detection:</strong> ${escapeHtml(reasonLabels[match.reason] || match.reason)}</p>
+    <p><strong>Previous conversion:</strong> ${escapeHtml(match.conversion_id)}</p>
+    <p><strong>Status:</strong> ${escapeHtml(match.conversion_status)}</p>
+    <p><strong>Uploaded:</strong> ${escapeHtml(match.uploaded_at || "")}</p>
+    <p><strong>Conversion started:</strong> ${escapeHtml(match.conversion_created_at || "")}</p>
+    ${match.completion_timestamp ? `<p><strong>Completed:</strong> ${escapeHtml(match.completion_timestamp)}</p>` : ""}
+  `;
+  const resumableStatuses = new Set(["failed", "interrupted", "awaiting approval", "running"]);
+  ui.duplicateResume.hidden = !resumableStatuses.has(String(match.conversion_status).toLowerCase());
+  ui.duplicateDialog.showModal();
+
+  return new Promise((resolve) => {
+    appState.duplicateDecision = (choice) => {
+      ui.duplicateDialog.close();
+      resolve({ choice, match });
+    };
+  });
+}
+
 async function startConversion() {
   const files = appState.selectedFiles;
   const provider = ui.provider.value;
@@ -536,6 +754,53 @@ async function startConversion() {
   if (files.length > (appState.config?.max_files ?? 20)) {
     showToast(`Choose no more than ${appState.config.max_files} files at once.`);
     return;
+  }
+
+  let duplicateChoice = "convert";
+  let duplicateMatch = null;
+  try {
+    const decision = await promptForDuplicates(files);
+    duplicateChoice = decision.choice;
+    duplicateMatch = decision.match || null;
+  } catch (error) {
+    showToast(error.message);
+    return;
+  }
+  if (duplicateChoice === "cancel") return;
+  if (duplicateChoice === "view" && duplicateMatch) {
+    appState.activeConversionId = duplicateMatch.conversion_id;
+    if (!appState.conversions[duplicateMatch.conversion_id]) {
+      try {
+        const persistent = await apiRequest("/api/conversions");
+        const record = (persistent.conversions || []).find(
+          (entry) => entry.id === duplicateMatch.conversion_id,
+        );
+        if (record) appState.conversions[record.id] = record;
+      } catch (_error) {
+        // The existing in-memory or browser record remains the fallback.
+      }
+    }
+    renderAll();
+    persistHistory();
+    return;
+  }
+  if (duplicateChoice === "resume" && duplicateMatch) {
+    try {
+      await apiRequest(`/api/files/${encodeURIComponent(duplicateMatch.file_id)}/resume`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          provider: ui.provider.value,
+          model_name: ui.modelName.value.trim(),
+        }),
+      });
+      appState.activeConversionId = duplicateMatch.conversion_id;
+      await syncHistory();
+      return;
+    } catch (error) {
+      showToast(error.message);
+      return;
+    }
   }
 
   const conversationId = createId();
@@ -570,6 +835,7 @@ async function startConversion() {
   form.append("conversation_id", conversationId);
   form.append("provider", provider);
   form.append("model_name", modelName);
+  form.append("allow_duplicate", duplicateChoice === "convert" && duplicateMatch ? "true" : "false");
   form.append("file_ids", JSON.stringify(fileItems.map((file) => file.id)));
   files.forEach((file) => form.append("files", file, file.name));
   try {
@@ -658,11 +924,20 @@ async function performAction(fileId, action) {
   file.action_error = "";
   renderAll();
   try {
-    const result = await apiRequest(`/api/files/${encodeURIComponent(fileId)}/actions`, {
+    const result = action === "resume"
+      ? await apiRequest(`/api/files/${encodeURIComponent(fileId)}/resume`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            provider: ui.provider.value,
+            model_name: ui.modelName.value.trim(),
+          }),
+        })
+      : await apiRequest(`/api/files/${encodeURIComponent(fileId)}/actions`, {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ action, feedback: action === "revise" ? feedback.trim() : "" }),
-    });
+      });
     file.state = result.state;
     file.action_message = result.action_message || "";
     file.action_error = result.action_error || "";
@@ -672,6 +947,7 @@ async function performAction(fileId, action) {
     }
   } catch (error) {
     file.action_error = error.message;
+    if (error.body?.state) file.state = error.body.state;
   } finally {
     appState.actionBusy.delete(fileId);
     renderAll();
@@ -857,6 +1133,17 @@ ui.mobileMenu.addEventListener("click", () => {
   ui.mobileMenu.setAttribute("aria-expanded", String(open));
 });
 ui.scrim.addEventListener("click", closeSidebar);
+
+for (const [button, choice] of [
+  [ui.duplicateConvert, "convert"],
+  [ui.duplicateResume, "resume"],
+  [ui.duplicateView, "view"],
+  [ui.duplicateCancel, "cancel"],
+]) {
+  button.addEventListener("click", () => {
+    if (appState.duplicateDecision) appState.duplicateDecision(choice);
+  });
+}
 
 initialize().catch((error) => {
   appState.historyError = error.message;
