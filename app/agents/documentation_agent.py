@@ -1,5 +1,6 @@
 import ast
 import json
+import re
 from typing import Optional
 
 from app.config.llm_config import get_llm
@@ -8,6 +9,91 @@ from app.tools.call_graph import build_mermaid_call_graph
 
 class DocumentationGenerationError(RuntimeError):
     """Raised when an LLM-backed documentation revision cannot be produced."""
+
+
+_DOCUMENTATION_FIELDS = (
+    "documented_source",
+    "readme_content",
+    "call_graph_mermaid",
+)
+
+
+def _content_text(content: object) -> str:
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        text_parts = []
+        for block in content:
+            if isinstance(block, str):
+                text_parts.append(block)
+                continue
+            text = block.get("text") if isinstance(block, dict) else getattr(block, "text", None)
+            if isinstance(text, str):
+                text_parts.append(text)
+        if text_parts:
+            return "\n".join(text_parts)
+    raise ValueError("LLM response content must be text or a list of text blocks.")
+
+
+def _valid_documentation_object(value: object) -> bool:
+    return isinstance(value, dict) and all(
+        isinstance(value.get(field), str) for field in _DOCUMENTATION_FIELDS
+    )
+
+
+def _schema_error(value: object) -> str:
+    if not isinstance(value, dict):
+        return "the JSON value is not an object"
+    missing = [field for field in _DOCUMENTATION_FIELDS if field not in value]
+    invalid = [
+        field for field in _DOCUMENTATION_FIELDS
+        if field in value and not isinstance(value[field], str)
+    ]
+    problems = []
+    if missing:
+        problems.append(f"missing required keys: {', '.join(missing)}")
+    if invalid:
+        problems.append(f"values must be strings for: {', '.join(invalid)}")
+    return "; ".join(problems) or "the JSON object has an invalid shape"
+
+
+def _extract_documentation_object(content: object) -> dict[str, str]:
+    text = _content_text(content).strip()
+    schema_errors = []
+
+    try:
+        parsed = json.loads(text)
+    except json.JSONDecodeError:
+        parsed = None
+    else:
+        if _valid_documentation_object(parsed):
+            return parsed
+        schema_errors.append(_schema_error(parsed))
+
+    fenced_blocks = re.findall(
+        r"```(?:json)?\s*(.*?)```",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    decoder = json.JSONDecoder()
+    for candidate in [*fenced_blocks, text]:
+        for start, character in enumerate(candidate):
+            if character != "{":
+                continue
+            try:
+                parsed, _end = decoder.raw_decode(candidate, start)
+            except json.JSONDecodeError:
+                continue
+            if _valid_documentation_object(parsed):
+                return parsed
+            schema_errors.append(_schema_error(parsed))
+
+    details = schema_errors[0] if schema_errors else "no valid JSON object was found"
+    fields = ", ".join(_DOCUMENTATION_FIELDS)
+    raise ValueError(
+        "LLM response must contain a JSON object with string values for "
+        f"{fields}; {details}."
+    )
 
 
 def _docstring_for(node: ast.FunctionDef | ast.AsyncFunctionDef) -> str:
@@ -77,11 +163,7 @@ def generate_documentation(source: str, analysis: dict, provider: str = "groq",
         )
         response = llm.invoke(prompt)
         content = getattr(response, "content", str(response))
-        if content.strip().startswith("```"):
-            content = content.strip().strip("`")
-            if content.startswith("json"):
-                content = content[4:].strip()
-        result = json.loads(content)
+        result = _extract_documentation_object(content)
         return result["documented_source"], result["readme_content"], result["call_graph_mermaid"]
     except Exception as exc:
         selected_model = model_name or "configured default"

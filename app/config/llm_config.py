@@ -24,5 +24,6 @@ def get_llm(provider: str = "groq", model_name: Optional[str] = None):
             base_url=os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434"),
             model=model_name or os.getenv("OLLAMA_MODEL", "qwen2.5-coder:7b"),
             temperature=0.2,
+            format="json",
         )
     raise ValueError("Unsupported LLM provider. Use 'groq' or 'ollama'.")
